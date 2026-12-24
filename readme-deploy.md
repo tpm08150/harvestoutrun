@@ -18,7 +18,7 @@ double-clicking it doesn't work. To run it here:
 
     npm start        # http://localhost:5194, with a pretend shared board
 
-After deploying, open `/api/times?board=2`. `[]` means it works and nobody has
+After deploying, open `/api/times?board=3`. `[]` means it works and nobody has
 set a time. A 404 means the function didn't deploy. In the game, Time trial
 says "Shared with everyone" or "Saved in this browser only".
 
@@ -43,7 +43,7 @@ takes, which is where the par times came from.
 | `js/world.js`, `models.js`, `kit.js` | Scenery and vehicles, all built in code |
 | `js/venues.js` | The show at the end of each run. The road runs on `RUNOUT` metres (`track.js`) past the last gate to reach it; that stretch is never timed |
 | `js/gfx.js`, `fx.js` | The picture: bloom, quality levels, smoke, rain, tornado |
-| `js/audio.js` | Five synth tracks and every sound, no audio files |
+| `js/audio.js` | Six synth tracks and every sound, no audio files |
 | `js/race.js` | Racing other people's runs: who you're put up against, and playing a run back |
 | `js/board.js` | Progress, best times, and fetching runs |
 | `js/main.js` | Input, camera, menus, and drawing what the sim says |
@@ -56,8 +56,11 @@ takes, which is where the par times came from.
   The first game's physics ran per frame, so a faster monitor drove differently.
   Never put anything random or frame-timed in `physics.js` or `sim.js`: a time
   trial has to be the same road and traffic for everybody.
-- **Changing a road or a rig makes old times unfair.** Move the board on by
-  changing `times-v2` in `times.mjs`, and `v2` in the keys in `js/board.js`.
+- **Changing a road, a rig or the driving makes old times unfair.** Move the board
+  on: a new key in `BOARDS` in `times.mjs`, the same number in `API` and the
+  board and ghost keys in `js/board.js`, and `save.times` there, which clears
+  personal bests and leaves the story's stars. Board 3 began when holding boost
+  stopped being endless; 2 is from the hours before that.
 - **Ghosts are recordings, not live players.** A time that makes the board brings
   its run with it (10 positions a second, about 15 KB, in its own blob
   `ghost/<id>`), and a run is deleted when its time drops off. ⚠️ They only make

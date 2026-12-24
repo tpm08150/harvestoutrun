@@ -61,7 +61,9 @@ export function stepCar(car, inp, track, env, dt, ev) {
   if (car.drifting) car.driftT += dt;
 
   // Boost.
-  const canBoost = car.meter > (car.boosting ? 0 : 6);
+  // ⚠️ A boost needs a whole step's worth to carry on. Time trials trickle hustle
+  // in all the time, so asking only for "more than nothing" never ran out.
+  const canBoost = car.meter > (car.boosting ? 30 * dt : 6);
   const was = car.boosting;
   car.boosting = !!(inp.boost && canBoost && car.stun <= 0);
   if (car.boosting) { car.meter = Math.max(0, car.meter - 30 * dt); if (!was) ev.push({ t: 'boost' }); }

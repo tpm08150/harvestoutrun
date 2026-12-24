@@ -1,9 +1,9 @@
 // Harvest Out Run 2 — shared lap times
 //
-// GET  /api/times?board=2  -> every kept time as JSON
-// POST /api/times?board=2  -> body {name, time, rig, stage}; returns the board
+// GET  /api/times?board=3  -> every kept time as JSON
+// POST /api/times?board=3  -> body {name, time, rig, stage}; returns the board
 //
-// GET  /api/times?board=2&ghost=ID -> the run behind a time, to race against
+// GET  /api/times?board=3&ghost=ID -> the run behind a time, to race against
 //
 // A POST can carry the run itself ({ghost: {g, p}}, see js/race.js), kept in a
 // blob of its own so the board stays small, and `who`: a random id the browser
@@ -11,7 +11,7 @@
 // places are ten people to race. `who` is never sent back out, only a hash of
 // it (`by`), or anybody could post as somebody else.
 //
-// Without ?board=2 both answer the first game's one-lap board, exactly as they
+// Without ?board both answer the first game's one-lap board, exactly as they
 // did before, so its times are still there to look at and a page left open
 // from before the rebuild can't write a lap of the old yard on the new board.
 //
@@ -32,10 +32,15 @@ const MAX_BODY = 600_000;                 // a 15 minute run is well under this
 const ID = /^[a-f0-9]{16}$/;
 const OLD = { key: 'times-v1', min: 8, rigs: ['forklift', 'scissor', 'van', 'boxtruck'], stages: null };
 const NEW = {
-  key: 'times-v2', min: 25,             // no stage can be driven faster than this
+  key: 'times-v3', min: 25,             // no stage can be driven faster than this
   rigs: ['forklift', 'scissor', 'van', 'boxtruck', 'cart', 'blackout'],
   stages: ['yard', 'downtown', 'prairie', 'storm', 'ozark', 'interstate', 'tunnels', 'showtime'],
 };
+
+// The first few hours of the rebuild, when holding boost never ran out. Kept so
+// a page still open from then can't put one of those times on the new board.
+const FIRST = { ...NEW, key: 'times-v2' };
+const BOARDS = { 2: FIRST, 3: NEW };
 
 const HEADERS = {
   'Content-Type': 'application/json',
@@ -78,7 +83,7 @@ export const clean = (arr, b) => {
 export default async (request) => {
   if (request.method === 'OPTIONS') return new Response('', { status: 204, headers: HEADERS });
   if (request.method !== 'GET' && request.method !== 'POST') return reply({ error: 'method not allowed' }, 405);
-  const q = new URL(request.url).searchParams, b = q.get('board') === '2' ? NEW : OLD, want = q.get('ghost');
+  const q = new URL(request.url).searchParams, b = BOARDS[q.get('board')] || OLD, want = q.get('ghost');
 
   // Strong reads: a board is read straight after it is written, every time.
   // And a store that can't be reached is a 503, never an empty 200, or the

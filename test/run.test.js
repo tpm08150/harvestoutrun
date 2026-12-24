@@ -52,3 +52,16 @@ test('winning always rolls up to the venue and stops there, in every rig', () =>
     assert.equal(sim.t, t, 'the clock stops at the last gate');
   }
 });
+
+test('holding boost from the start runs dry, in every stage and both modes', () => {
+  for (const stage of STAGES) for (const mode of ['story', 'trial']) {
+    const sim = new Sim(stage, { mode }); let spent = 0, had = sim.car.meter, on = 0, longest = 0;
+    while (sim.state === 'racing' && sim.t < 60) {
+      const before = sim.car.meter; sim.step({ ...autopilot(sim, 0.9), gas: true, boost: true }); sim.events.length = 0;
+      if (sim.car.boosting) { on++; spent += 30 / 120; } else on = 0; longest = Math.max(longest, on / 120);
+      had += Math.max(0, sim.car.meter - before + (sim.car.boosting ? 30 / 120 : 0));
+    }
+    assert.ok(spent <= had + 1, `${stage.id} ${mode}: boosted ${spent.toFixed(0)} on ${had.toFixed(0)} earned`);
+    assert.ok(longest < 12, `${stage.id} ${mode}: ${longest.toFixed(1)}s without a break`);
+  }
+});

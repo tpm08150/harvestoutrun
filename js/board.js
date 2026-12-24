@@ -8,11 +8,13 @@ import { STAGES } from './stages.js';
 import { RIGS, CART_STARS } from './rigs.js';
 import { unpack } from './race.js';
 
-const API = '/api/times?board=2', SAVE = 'harvest:outrun:save:v2', LOCAL = 'harvest:outrun:board:v2', NAME = 'harvest:outrun:name';
+const API = '/api/times?board=3', SAVE = 'harvest:outrun:save:v2', LOCAL = 'harvest:outrun:board:v3', NAME = 'harvest:outrun:name';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 
 export const save = Object.assign({ stars: {}, best: {}, cam: 0 }, read(SAVE, {}));
+// Best times from before the boost was fixed can't be beaten fairly. Stars stay.
+if (save.times !== 3) { save.times = 3; save.best = {}; }
 export const keep = () => write(SAVE, save);
 export const starCount = () => Object.values(save.stars).reduce((n, s) => n + s.filter(Boolean).length, 0);
 export const cleared = id => !!save.stars[id]?.[0];
@@ -25,7 +27,7 @@ export function award(id, stars) { const old = save.stars[id] || []; save.stars[
 export const bestOf = (stage, rig) => save.best[`${stage}|${rig}`];
 export function beat(stage, rig, t) { const k = `${stage}|${rig}`; if (save.best[k] != null && save.best[k] <= t) return false; save.best[k] = t; keep(); return true; }
 
-const gkey = (s, r) => `harvest:outrun:ghost:v2:${s}:${r}`;
+const gkey = (s, r) => `harvest:outrun:ghost:v3:${s}:${r}`;
 export const ghost = (s, r) => read(gkey(s, r), null);
 export const keepGhost = (s, r, g) => write(gkey(s, r), g);
 
