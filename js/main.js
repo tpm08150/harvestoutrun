@@ -17,7 +17,8 @@ import { Kit, materials } from './kit.js';
 import { Fx, makeTornado } from './fx.js';
 import * as audio from './audio.js';
 import * as mem from './board.js';
-import { COLORS, MINE, MOST, autoField, names, pack, pose, standings } from './race.js';
+import { COLORS, MINE, MOST, autoField, extend, names, pack, pose, poseLive, standings } from './race.js';
+import { Room, initials, knock, openDoor } from './live.js';
 import { $, esc, fmt, face, radio, radioClear, isTalking, pop, steer } from './ui.js';
 
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -44,9 +45,9 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyN') return toast(audio.skipTrack());
     if (e.code === 'KeyC' && driving) return camera();
     if ((e.code === 'KeyP' || e.code === 'Escape') && (driving || mode === 'pause')) return mode === 'pause' ? resume() : pause();
-    if (e.code === 'Escape' && mode === 'menu') return title();
+    if (e.code === 'Escape' && mode === 'menu' && !room) return title();
     if (e.code === 'KeyR' && mode === 'race') return void unstick();
-    if (e.code === 'KeyT' && driving) return void again();
+    if (e.code === 'KeyT' && driving && !run.live) return void again();
   }
   if (driving) { const k = MAP[e.code]; if (k) { key[k] = 1; e.preventDefault(); } return; }
   if (e.code.startsWith('Arrow')) { steer(screen, e.code); e.preventDefault(); }
@@ -101,7 +102,10 @@ function makeRun(stage, opt) {
   const me = build(sim.car.rig.id, mats), R = { sim, world, th, stage, opt, me, acc: 0, t: 0, prev: {}, cars: new Map(), things: [], fly: [], cam: { x: 0, y: 0, z: 0, yaw: sim.car.yaw, fov: 62, shake: 0 }, roll: 0, pitch: 0, rollV: 0, pitchV: 0, lift: 0, hurt: 0, blur: 0, flash: 0, bolt: 6, said: new Set(), rec: [], fire: 0, pad: null, endT: 0 };
   me.shade = under(sim.car.rig.w, sim.car.rig.l); world.scene.add(me.group, me.shade);
   // Other people's runs, see-through and in their own colour, and your own best.
-  R.ghosts = (opt.ghosts || []).map(q => { const g = build(q.rig, mats), mt = new THREE.MeshBasicMaterial({ color: q.color, transparent: true, opacity: q.me ? 0.18 : 0.3, depthWrite: false }); g.group.traverse(o => { if (o.isMesh) { o.material = mt; o.castShadow = false; } }); g.tails.length = 0; const n = tag(q); g.group.add(n); world.scene.add(g.group); return { ...q, m: g, tag: n, s: 14, i: 0, at: {}, lead: 0 }; });
+  R.ghosts = (opt.ghosts || []).map(q => { const g = build(q.rig, mats); if (q.live) q.looks = []; const mt = new THREE.MeshBasicMaterial({ color: q.color, transparent: true, opacity: q.me ? 0.18 : 0.3, depthWrite: false }); g.group.traverse(o => { if (o.isMesh) { q.looks?.push([o, o.material, mt]); o.material = mt; o.castShadow = false; } }); g.tails.length = 0; const n = tag(q); g.group.add(n); world.scene.add(g.group); return Object.assign(q.live ? q : { ...q }, { m: g, tag: n, s: 14, i: 0, at: {}, lead: 0, start: { x: sim.car.x, y: sim.car.y, z: sim.car.z, yaw: sim.car.yaw } }); });
+  R.live = !!opt.live; R.sent = 0;
+  // Someone we haven't heard from for a moment is probably still following the road.
+  const on = {}, to = {}; for (const g of R.ghosts) if (g.live) g.road = (o, far) => { const { track } = sim; locate(track, o.x, o.z, g.hint, on); g.hint = on.i; const up = o.y - surfaceY(track, on.s, on.d), s = Math.min(on.s + far, track.len - 1), h = place(track, on.s, on.d, to).h; place(track, s, on.d, to); o.x = to.x; o.y = to.y + Math.max(0, up); o.z = to.z; o.yaw += wrap(to.h - h); };
   R.field = R.ghosts.filter(g => !g.me); R.field.forEach((g, i) => { g.row = i; });            // names at their own height, for when they bunch up
   if (th.lampsOn) {
     const l = R.head = new THREE.SpotLight('#fff0cf', th.night ? 95 : 60, 95, 0.52, 0.75, 1); world.scene.add(l, l.target);
@@ -201,7 +205,10 @@ function draw(R, dt) {
   }
   for (let i = R.fly.length - 1; i >= 0; i--) { const f = R.fly[i]; if (live) { f.t += dt; f.vy -= 20 * dt; f.o.position.x += f.vx * dt; f.o.position.y += f.vy * dt; f.o.position.z += f.vz * dt; f.o.rotation.x += f.sx * dt; f.o.rotation.z += f.sz * dt; if (f.o.position.y < f.gy) { f.o.position.y = f.gy; f.vy *= -0.4; f.vx *= 0.7; f.vz *= 0.7; f.sx *= 0.6; } } f.o.visible = true; if (f.t > 2.4) { f.o.visible = false; f.o.removeFromParent(); R.fly.splice(i, 1); } }
 
-  for (const g of R.ghosts) { pose(g, sim.t, g.at); const p = g.m.group, dist = Math.hypot(g.at.x - x, g.at.z - z); p.visible = sim.state === 'racing' && mode !== 'count' && dist > 3.5 && dist < 320; p.position.set(g.at.x, g.at.y, g.at.z); p.rotation.set(0, g.at.yaw, 0); const k = clamp(dist / 23, 1.1, 6); g.tag.scale.set(3.6 * k, 0.9 * k, 1); g.tag.position.y = 3.9 + k * (0.7 + (g.row || 0) * 0.62); }
+  for (const g of R.ghosts) { where(g, R.live ? R.now || 0 : sim.t); const p = g.m.group, dist = Math.hypot(g.at.x - x, g.at.z - z); p.visible = (sim.state === 'racing' || R.live) && !g.gone && mode !== 'count' && dist > 3.5 && dist < 320;
+    // Someone racing right now looks like the real thing until they're close enough to be in your way.
+    if (g.live) { const near = dist < (g.near ? 13 : 10); if (near !== g.near) { g.near = near; for (const [o, solid, thin] of g.looks) o.material = near ? thin : solid; } }
+    p.position.set(g.at.x, g.at.y, g.at.z); p.rotation.set(0, g.at.yaw, 0); const k = clamp(dist / 23, 1.1, 6); g.tag.scale.set(3.6 * k, 0.9 * k, 1); g.tag.position.y = 3.9 + k * (0.7 + (g.row || 0) * 0.62); }
 
   // Smoke, dirt, flame, rubber.
   if (live && mode !== 'intro') {
@@ -219,6 +226,7 @@ function draw(R, dt) {
   R.hurt = Math.max(0, R.hurt - dt * 2.2); R.blur = lerp(R.blur, !calm && mode === 'race' ? (c.boosting ? 1 : clamp((c.speed / c.rig.top - 0.8) * 1.2, 0, 0.35)) : 0, Math.min(1, dt * 5));
   gfx.render(world.scene, R.th, { blur: R.blur, hurt: R.hurt * 0.55, time: R.t });
 }
+const where = (g, t) => (g.live ? poseLive : pose)(g, t, g.at);
 function strike(R, x, y, z, yaw) {
   R.flash = 1; const a = yaw + (Math.random() - 0.5) * 1.2, d = 230 + Math.random() * 150, X = x + Math.sin(a) * d, Z = z + Math.cos(a) * d, rx = -Math.cos(a), rz = Math.sin(a), pos = [], fork = (o, h, w, n) => { let q = o; for (let i = 0; i < n && h > -10; i++) { const o2 = q + (Math.random() - 0.5) * 22, h2 = h - 9 - Math.random() * 9; for (const [u, v, s] of [[q, h, -w], [q, h, w], [o2, h2, w], [q, h, -w], [o2, h2, w], [o2, h2, -w]]) pos.push(X + rx * (u + s), y + v, Z + rz * (u + s)); if (w > 0.5 && Math.random() < 0.2) fork(o2, h2, w * 0.45, 4); q = o2; h = h2; } };
   fork(0, 170, 0.9, 20); R.boltMesh.geometry.dispose(); R.boltMesh.geometry = new THREE.BufferGeometry(); R.boltMesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); if (mode === 'race') setTimeout(audio.sfx.thunder, 350 + d * 2);
@@ -241,7 +249,7 @@ function hear(R, e) {
     case 'splash': snd?.splash(); fx.splash(c.x, c.y, c.z, c.vx, c.vz); break;
     case 'boost': snd?.boost(); break;
     case 'pickup': { const k = { case: [0.8, 3, 0.7], coffee: [3, 1.5, 0.5], tape: [0.6, 1.8, 3], clock: [3, 2.6, 0.6] }[e.kind]; fx.glitter(e.item.at.x, e.item.at.y, e.item.at.z, k); snd?.gem(e.kind); if (!loud) break; if (e.kind === 'clock') pop('+3 SECONDS', 'gate'); if (e.kind === 'tape') pop('GAFF TAPE +12%'); break; }
-    case 'gate': world.passed(e.i + 1); if (!loud) break; snd.gate(); if (e.add) pop(`CHECKPOINT +${e.add}s`, 'gate'); else pop('CHECKPOINT', 'gate'); split(R, e); break;
+    case 'gate': world.passed(e.i + 1); if (!loud) break; snd.gate(); if (e.add) pop(`CHECKPOINT +${e.add}s`, 'gate'); else pop('CHECKPOINT', 'gate'); split(R, e); if (R.live) { (R.mine ||= [])[e.i] = e.at; room?.r.gate(e.i, e.at); } break;
     case 'fell': if (loud) { pop('IN THE RIVER', 'bad'); snd.splash(); } camReset(R); snap(R); fx.lastSkid = [null, null]; break;
     case 'respawn': camReset(R); snap(R); fx.lastSkid = [null, null]; break;
     case 'drop': break;
@@ -261,7 +269,7 @@ function split(R, e) {
 function order(R) {
   const { sim } = R; let place = 1;
   for (const g of R.field) {
-    const done = !pose(g, sim.t, g.at); if (done) g.s = sim.finish; else { const l = locate(sim.track, g.at.x, g.at.z, g.i); g.i = l.i; g.s = l.s; }
+    if (g.gone) continue; const done = !where(g, R.live ? R.now : sim.t); if (done) g.s = sim.finish; else { const l = locate(sim.track, g.at.x, g.at.z, g.i); g.i = l.i; g.s = l.s; }
     const d = g.s - sim.car.s; if (done || d > 0) place++;
     const now = done || d > 2.5 ? 1 : d < -2.5 ? -1 : g.lead; if (now !== g.lead) { if (g.lead && sim.t > 3) pop(now < 0 ? `PASSED ${g.name}` : done ? `${g.name} IS HOME` : `${g.name} GOT BY`, now < 0 ? '' : 'bad'); g.lead = now; }
   }
@@ -271,16 +279,16 @@ const last = {}; const put = (id, v) => { if (last[id] !== v) { last[id] = v; $(
 function hudStart(R) {
   const { sim, stage } = R, timed = sim.story && stage.goal !== 'rival'; $('#hud').hidden = false; $('#touch').hidden = !thumbs; $('#game').classList.toggle('thumbs', thumbs); $('#split').textContent = ''; $('#pops').innerHTML = ''; for (const k in last) delete last[k];
   $('#clockLab').textContent = timed ? 'Time left' : 'Time'; $('#cargoBox').hidden = !sim.story; $('#placeLab').textContent = !sim.story ? (R.field.length ? 'Position' : 'Your best') : sim.rivals.length ? 'Position' : stage.goal === 'collect' ? 'Cases' : 'Run time';
-  $('#track').innerHTML = '<i id="fill"></i>' + sim.gates.slice(0, -1).map(g => `<span style="left:${g.s / sim.finish * 100}%"></span>`).join('') + sim.rivals.map(q => `<em data-r="${q.id}"></em>`).join('') + R.field.map((g, i) => `<em data-r="g${i}" style="background:${g.color}"></em>`).join('') + '<em class="me"></em>'; put('#task', sim.story ? stage.name : `${stage.name} / ${sim.car.rig.name}`);
+  $('#track').innerHTML = '<i id="fill"></i>' + sim.gates.slice(0, -1).map(g => `<span style="left:${g.s / sim.finish * 100}%"></span>`).join('') + sim.rivals.map(q => `<em data-r="${q.id}"></em>`).join('') + R.field.map((g, i) => `<em data-r="g${g.row}" style="background:${g.color}"></em>`).join('') + '<em class="me"></em>'; put('#task', sim.story ? stage.name : `${stage.name} / ${sim.car.rig.name}`);
 }
 function hud(R) {
   const { sim, stage } = R, c = sim.car, timed = sim.story && stage.goal !== 'rival', done = clamp(c.s / sim.finish, 0, 1);
   put('#clock', timed ? sim.clock.toFixed(1) : fmt(sim.t)); const low = timed && sim.clock < 6; $('#clock').classList.toggle('low', low); if (low && mode === 'race') { const w = Math.ceil(sim.clock); if (R.tick !== w) { R.tick = w; audio.sfx.tick(); } }
   if (!sim.story && mode === 'race') order(R);
-  put('#place', !sim.story ? R.field.length ? `${R.place || 1}/${R.field.length + 1}` : fmt(mem.bestOf(stage.id, c.rig.id)) : sim.rivals.length ? `${sim.place}/${sim.rivals.length + 1}` : stage.goal === 'collect' ? `${sim.cases}/${stage.need}` : fmt(sim.t));
+  put('#place', !sim.story ? R.field.length ? `${R.place || 1}/${R.field.filter(g => !g.gone).length + 1}` : fmt(mem.bestOf(stage.id, c.rig.id)) : sim.rivals.length ? `${sim.place}/${sim.rivals.length + 1}` : stage.goal === 'collect' ? `${sim.cases}/${stage.need}` : fmt(sim.t));
   put('#mph', String(Math.round(c.speed * 2.237))); $('#arc').style.strokeDasharray = `${clamp(c.speed / (c.rig.top * 1.25), 0, 1) * 100} 200`; $('#hustle').style.transform = `scaleX(${c.meter / 100})`; $('#hud').classList.toggle('boosting', c.boosting);
   put('#cargoN', Math.ceil(sim.cargo) + '%'); $('#cargo').style.transform = `scaleX(${sim.cargo / 100})`; $('#cargoBox').classList.toggle('low', sim.cargo < (stage.keep || 0) + 20);
-  $('#fill').style.width = done * 100 + '%'; $('#track .me').style.left = done * 100 + '%'; for (const q of sim.rivals) $(`#track [data-r=${q.id}]`).style.left = clamp(q.s / sim.finish, 0, 1) * 100 + '%'; R.field.forEach((g, i) => { $(`#track [data-r=g${i}]`).style.left = clamp(g.s / sim.finish, 0, 1) * 100 + '%'; });
+  $('#fill').style.width = done * 100 + '%'; $('#track .me').style.left = done * 100 + '%'; for (const q of sim.rivals) $(`#track [data-r=${q.id}]`).style.left = clamp(q.s / sim.finish, 0, 1) * 100 + '%'; R.field.forEach(g => { $(`#track [data-r=g${g.row}]`).style.left = clamp(g.s / sim.finish, 0, 1) * 100 + '%'; });
 }
 
 /* ── menus ────────────────────────────────────────────────────────── */
@@ -298,7 +306,7 @@ function demo() { if (run?.demo) return; const open = STAGES.filter((s, i) => me
 function title() {
   idle(); audio.play(audio.SCORE.menu); demo(); const n = mem.starCount(), at = STAGES.findIndex(s => !mem.cleared(s.id));
   show(`<h1><span>Harvest</span>Out Run 2</h1><p class="lede">Eight shows, one season, and you're the only driver left. Get the gear there before doors, and before Vance.</p>
-    <div class="menu main"><button class="go" data-do="story" data-first>${n ? (at < 0 ? 'Story: all clear' : 'Continue the story') : 'Start the story'}</button><button class="alt" data-do="trial">Time trial: race the crew</button></div>
+    <div class="menu main"><button class="go" data-do="story" data-first>${n ? (at < 0 ? 'Story: all clear' : 'Continue the story') : 'Start the story'}</button><button class="alt" data-do="live">Race live</button><button class="alt" data-do="trial">Time trial: race the crew</button></div>
     <p class="keys">${thumbs ? 'The throttle is automatic. Hold <b>DRIFT</b> while you steer to fill your hustle, then spend it on <b>BOOST</b>.' : '<b>← →</b> steer &nbsp; <b>↑</b> gas &nbsp; <b>↓</b> brake &nbsp; <b>Space</b> drift &nbsp; <b>Shift</b> boost<br><b>C</b> camera &nbsp; <b>R</b> back on the road &nbsp; <b>T</b> restart &nbsp; <b>P</b> pause &nbsp; <b>M</b> music &nbsp; or plug in a controller'}</p>${settings()}`);
 }
 act.title = title;
@@ -323,7 +331,8 @@ function brief(s) {
   mode = 'intro'; const r = rigById(s.rig);
   show(`<div class="row head"><h2>${esc(s.name)}</h2><span>${s.time}</span></div><div style="margin:auto 0"><p class="lede"><b>${esc(s.show[0])}</b><br>${esc(s.show[1])}</p><div class="job"><b>${esc(s.task)}</b></div><ul class="res"><li${mem.save.stars[s.id]?.[0] ? ' class="on"' : ''}><span>★</span>Finish the run</li><li${mem.save.stars[s.id]?.[1] ? ' class="on"' : ''}><span>★</span>Keep 80% of the cargo intact</li><li${mem.save.stars[s.id]?.[2] ? ' class="on"' : ''}><span>★</span>Get there in ${fmt(s.par)}</li></ul></div><div class="row"><button class="go" data-do="roll" data-first>Drive the ${esc(r.name)}</button><button class="alt" data-do="story">Back</button></div>`);
 }
-act.roll = () => { screen.className = 'screen'; screen.innerHTML = ''; document.activeElement?.blur?.(); letGo(); mode = 'count'; run.count = 3; run.t = 0; camReset(run); hudStart(run); hud(run); count(3); };
+const roll = sec => { screen.className = 'screen'; screen.innerHTML = ''; document.activeElement?.blur?.(); letGo(); mode = 'count'; run.count = sec; run.t = 0; camReset(run); hudStart(run); hud(run); if (sec > 0 && sec <= 3) count(Math.ceil(sec)); };
+act.roll = () => roll(3);
 function count(n) { const e = $('#count'); e.hidden = false; e.textContent = n || 'GO'; e.classList.remove('tick'); void e.offsetWidth; e.classList.add('tick'); audio.sfx.beep(!n); if (!n) setTimeout(() => { if (e.textContent === 'GO') e.hidden = true; }, 700); }
 function again() { const { stage, opt } = run; const o = { ...opt }; if (o.mode === 'trial') { pick.stage = stage.id; pick.rig = o.rig; return act.goTrial(); } loadStage(stage, o, () => act.roll()); }
 act.again = again;
@@ -348,15 +357,17 @@ function boardBox() {
 /** Redraw the board without losing the keyboard's place in it. */
 const redraw = () => { const b = $('#boardBox'); if (!b) return; const v = b.contains(document.activeElement) ? document.activeElement.dataset.v : null; b.outerHTML = boardBox(); if (v) [...$('#boardBox').querySelectorAll('[data-v]')].find(q => q.dataset.v === v)?.focus({ preventScroll: true }); };
 act.pg = id => { const now = field().map(r => r.id); if (!now.includes(id) && now.length >= MOST) return toast(`${MOST} ghosts is the most at once`); pick.field = now.includes(id) ? now.filter(q => q !== id) : [...now, id]; redraw(); };
+/** Stage and rig, side by side. `fixed`: somebody else is choosing the stage. */
+const picker = fixed => { const pic = portraits(), T = Math.max(...RIGS.map(r => r.top)), A = Math.max(...RIGS.map(r => r.acc)), G = Math.max(...RIGS.map(r => r.lat)); return `<div><div class="pick">${STAGES.map(s => `<button data-do="ps" data-v="${s.id}" class="${s.id === pick.stage ? 'on' : ''}" aria-pressed="${s.id === pick.stage}" ${fixed ? 'disabled' : ''}>${esc(s.name)}</button>`).join('')}</div>
+    <div class="rigs">${RIGS.map(r => { const o = mem.rigOpen(r); return `<button class="rig${r.id === pick.rig ? ' on' : ''}" data-do="pr" data-v="${r.id}" ${o ? '' : 'disabled'} aria-pressed="${r.id === pick.rig}"><img src="${pic[r.id]}" alt=""><h3>${o ? esc(r.name) : 'Locked'}</h3><small>${esc(o ? r.tag : mem.rigHow(r))}</small>${[['Top', r.top / T], ['Pull', r.acc / A], ['Grip', (r.lat / G - 0.6) / 0.4]].map(([n, v]) => `<div class="st">${n}<i style="--v:${Math.round(clamp(v, 0.08, 1) * 100)}%"></i></div>`).join('')}</button>`; }).join('')}</div></div>`; };
 act.trial = () => {
-  idle(); demo(); if (Date.now() - mem.board.at > 45e3) mem.load().then(redraw); const pic = portraits(), T = Math.max(...RIGS.map(r => r.top)), A = Math.max(...RIGS.map(r => r.acc)), G = Math.max(...RIGS.map(r => r.lat)); if (!mem.rigOpen(rigById(pick.rig))) pick.rig = 'van';
+  idle(); demo(); if (Date.now() - mem.board.at > 45e3) mem.load().then(redraw); if (!mem.rigOpen(rigById(pick.rig))) pick.rig = 'van';
   const at = document.activeElement?.dataset?.v, best = mem.bestOf(pick.stage, pick.rig);
-  show(`<div class="row head"><h2>Time trial</h2><div class="row"><button class="go up" data-do="goTrial">Go</button><button class="alt" data-do="title">Back</button></div></div><div class="two"><div><div class="pick">${STAGES.map(s => `<button data-do="ps" data-v="${s.id}" class="${s.id === pick.stage ? 'on' : ''}" aria-pressed="${s.id === pick.stage}">${esc(s.name)}</button>`).join('')}</div>
-    <div class="rigs">${RIGS.map(r => { const o = mem.rigOpen(r); return `<button class="rig${r.id === pick.rig ? ' on' : ''}" data-do="pr" data-v="${r.id}" ${o ? '' : 'disabled'} aria-pressed="${r.id === pick.rig}"><img src="${pic[r.id]}" alt=""><h3>${o ? esc(r.name) : 'Locked'}</h3><small>${esc(o ? r.tag : mem.rigHow(r))}</small>${[['Top', r.top / T], ['Pull', r.acc / A], ['Grip', (r.lat / G - 0.6) / 0.4]].map(([n, v]) => `<div class="st">${n}<i style="--v:${Math.round(clamp(v, 0.08, 1) * 100)}%"></i></div>`).join('')}</button>`; }).join('')}</div></div>
+  show(`<div class="row head"><h2>Time trial</h2><div class="row"><button class="go up" data-do="goTrial">Go</button><button class="alt" data-do="title">Back</button></div></div><div class="two">${picker()}
     <div>${boardBox()}<div class="row" style="margin-top:14px"><button class="go" data-do="goTrial" data-first>Go</button><span>${best ? 'Your best: ' + fmt(best) : 'No time here yet'}</span></div></div></div>`, 'full');
   if (at) [...screen.querySelectorAll('[data-v]')].find(b => b.dataset.v === at)?.focus({ preventScroll: true });
 };
-act.ps = v => { pick.stage = v; pick.field = null; act.trial(); }; act.pr = v => { pick.rig = v; pick.field = null; act.trial(); };
+act.ps = v => { pick.stage = v; pick.field = null; room ? room.r.setStage(v) : act.trial(); }; act.pr = v => { pick.rig = v; pick.field = null; room ? room.r.setRig(v) : act.trial(); if (room && !room.r.host) lobby(); };
 let going = false;
 act.goTrial = async () => {
   if (going) return; going = true; const { stage, rig } = pick, rows = field(), own = mem.ghost(stage, rig);
@@ -368,19 +379,111 @@ act.goTrial = async () => {
   loadStage(stageById(stage), { mode: 'trial', rig, ghosts }, () => { audio.play(audio.SCORE[stage]); act.roll(); });
 };
 
+/* racing live */
+let room = null, invite = (/[?&]race=([a-z]{4})\b/i.exec(location.search)?.[1] || '').toUpperCase();
+const LANE = [...COLORS, MINE];         // everyone has the same colour on every screen
+const hangUp = () => { if (!room) return; const q = room; room = null; q.r.leave(); q.door?.close(); };
+act.live = () => {
+  if (room) return lobby(); idle(); demo();
+  show(`<div class="row head"><h2>Race live</h2><button class="alt" data-do="title">Back</button></div><p class="lede">Up to six of you, same road, same moment. One person starts a race and gives everyone else the code.</p>
+    <form class="join" id="joinForm"><label>Your initials<input id="liveName" maxlength="3" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" value="${esc(mem.lastName())}"></label>
+    <label>Race code<input id="liveCode" maxlength="4" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" value="${esc(invite)}"></label>
+    <div class="row"><button type="submit" class="${invite ? 'go' : 'alt'}" ${invite ? 'data-first' : ''}>Join with the code</button><button type="button" class="${invite ? 'alt' : 'go'}" data-do="host" ${invite ? '' : 'data-first'}>Start a new race</button></div><p id="liveSay" role="status"></p></form>`, 'full');
+};
+const WHY = { 404: 'No race has that code. Check it, or ask for a new one.', 409: 'That race is full.', 503: 'Live races are down right now. Try again in a minute.' };
+/** One attempt at a time, saying what it's doing. */
+async function connect(saying, how) {
+  if (connect.on) return; connect.on = true; const say = t => { const e = $('#liveSay'); if (e) e.textContent = t; }, off = v => screen.querySelectorAll('#joinForm button').forEach(b => { b.disabled = v; });
+  const name = initials($('#liveName').value); mem.keepName(name); if (!mem.rigOpen(rigById(pick.rig))) pick.rig = 'van'; off(true); say(saying);
+  try { await how(name); } catch (e) { hangUp(); off(false); say(WHY[e.status] || "Couldn't connect. Check your internet and try again."); }
+  connect.on = false;
+}
+const slowly = /[?&]relay/.test(location.search);       // for testing: skip the direct connection
+const newRoom = (host, name) => { const r = new Room({ host, name, rig: pick.rig, stage: pick.stage, hear: (t, d) => { if (room?.r === r) heard[t]?.(d); } }); return r; };
+act.host = () => connect('Opening a race\u2026', async name => {
+  const r = newRoom(true, name), door = await openDoor(link => r.add(link), why => { if (room?.r === r) { if (why === 'idle') { hangUp(); if (mode === 'menu') act.live(); toast('Nobody joined, so the race was closed'); } else room.shut = true; } }).catch(e => { r.leave(); throw e; });
+  room = { r, door, code: door.code }; lobby();
+});
+screen.addEventListener('submit', e => {
+  e.preventDefault(); audio.wake(); const code = $('#liveCode').value.replace(/[^a-z]/gi, '').toUpperCase(); if (code.length !== 4) { $('#liveSay').textContent = 'The code is four letters.'; $('#liveCode').focus(); return; }
+  connect(`Joining ${code}\u2026`, async name => { const link = await knock(code, { relay: slowly }); room = { r: newRoom(false, name), code }; invite = ''; room.r.enter(link); if (!room) throw new Error('gone'); lobby(); });
+});
+act.leave = () => { hangUp(); act.live(); };
+act.copy = async (_, b) => {
+  const url = `${location.origin}${location.pathname}?race=${room.code}`; let ok = false;
+  try { await navigator.clipboard.writeText(url); ok = true; } catch { const t = document.createElement('textarea'); t.value = url; screen.append(t); t.select(); try { ok = document.execCommand('copy'); } catch { /* not allowed in this frame */ } t.remove(); b.focus(); }
+  toast(ok ? 'Link copied. Send it to whoever you want to race.' : `Give them the code: ${room.code}`);
+};
+act.start = () => { const r = room?.r; if (!r?.host) return; if (r.driving.some(d => d.id !== 0) && !room.late) return; room.late = false; r.start(); };
+act.lobby = () => lobby();
+
+const doing = { loading: 'Loading', ready: 'Ready', racing: 'Driving' };
+/** The bottom line for whoever is looking: what happens next, and who decides. */
+function nextUp(again) {
+  const { r } = room, others = r.drivers.filter(d => d.id !== r.me), out = r.driving.filter(d => d.id !== r.me), alone = others.length === 0;
+  if (!r.host) return `<p role="status">${out.length ? `${esc(names(out.map(d => d.name)))} still driving.` : r.boss ? `Waiting for ${esc(r.boss.name)} to start.` : 'Connecting&hellip;'}</p>`;
+  const wait = alone || (out.length && !room.late); return `<div class="row"><button class="go" data-do="start" data-first ${wait ? 'disabled' : ''}>${again ? 'Race again' : 'Start the race'}</button></div><p role="status">${alone ? 'Waiting for somebody to join.' : out.length ? `${esc(names(out.map(d => d.name)))} still driving.${room.late ? ' Starting now ends their run.' : ''}` : `${esc(names(others.map(d => d.name)))} ${others.length > 1 ? 'are' : 'is'} in.`}</p>`;
+}
+/** Redraw a screen that changes by itself, leaving the keyboard and the scroll where they were. */
+function refresh(html, view) {
+  const at = room.view === view && screen.contains(document.activeElement) ? document.activeElement.dataset : null, top = room.view === view ? screen.scrollTop : 0, k = at && [at.do, at.v]; room.view = view; show(html, 'full'); screen.scrollTop = top;
+  if (k?.[0]) [...screen.querySelectorAll('button:not(:disabled)')].find(b => b.dataset.do === k[0] && b.dataset.v === k[1])?.focus({ preventScroll: true });
+}
+function lobby() {
+  idle(); demo(); const { r, code } = room; pick.stage = r.stage;
+  refresh(`<div class="row head"><h2>${r.host ? 'Your race' : `${esc(r.boss?.name || '')}'s race`}</h2><button class="alt" data-do="leave">Leave</button></div><div class="two lob">${picker(!r.host)}<div><div class="panel"><p>Race code</p><div class="code">${code}</div><button class="alt" data-do="copy">Copy link</button>
+    <ol class="times end crew">${r.drivers.map(d => `<li class="${d.id === r.me ? 'me' : ''}"><i style="background:${LANE[d.id]}"></i><b>${esc(d.name)}${d.id === r.me ? ' (you)' : ''}</b><small>${esc(rigById(d.rig).name)}</small><span>${doing[d.state] || ''}</span></li>`).join('')}</ol>${nextUp()}</div></div></div>`, 'lobby');
+}
+/* What the room tells us. */
+const rival = id => run?.live && run.field.find(g => g.id === id);
+const heard = {
+  room() { if (mode === 'menu' && room.view === 'lobby') lobby(); else if (mode === 'over' && room.view === 'done') liveDone(run); },
+  load({ stage, field }) {
+    asking = null; connect.on = false; pick.stage = stage; const mine = field.find(d => d.id === room.r.me); room.go = null; room.view = ''; room.late = false; idle();
+    const ghosts = field.filter(d => d !== mine).map(d => ({ ...d, color: LANE[d.id], live: true, t: Infinity, g: [], p: [] })); room.field = ghosts;
+    loadStage(stageById(stage), { mode: 'trial', rig: mine.rig, ghosts, live: true }, () => {
+      if (!room) return title(); audio.play(audio.SCORE[stage]); mode = 'ready'; for (const g of ghosts) if (g.gone) g.m.group.visible = false;
+      show(`<div class="load"><h2>${esc(stageById(stage).name)}</h2><p class="lede">Waiting for everyone to load&hellip;</p></div>`); room.r.loaded(); if (room?.go) heard.go({ at: room.go });
+    });
+  },
+  go({ at }) { if (mode !== 'ready') { room.go = at; return; } run.T0 = Math.max(at, performance.now()); roll((run.T0 - performance.now()) / 1000); },
+  p({ id, i, d }) { const g = room.field?.find(q => q.id === id); if (g) extend(g, i, d); },
+  gate({ id, i, t }) { const g = room.field?.find(q => q.id === id); if (!g) return; g.g[i] = t; const mine = run?.mine?.[i]; if (mine && mode === 'race' && i === run.mine.length - 1) split(run, { i, at: mine }); },
+  home({ id, t }) { const g = room.field?.find(q => q.id === id); if (g) { g.t = t; heard.room(); } },
+  left({ id, name }) { const g = room.field?.find(q => q.id === id); if (g && !Number.isFinite(g.t)) { g.gone = true; const e = $(`#track [data-r=g${g.row}]`); if (e && run?.live) e.hidden = true; if (mode === 'race') return pop(`${name} LEFT`, 'bad'); } toast(`${name} left`); },
+  closed({ why }) {
+    const host = room.r.boss?.name || 'The host'; room = null; toast(why === 'old' ? 'That race is on a newer version. Reload the page.' : `${host} left, so the race is closed`);
+    if (mode === 'menu') act.live(); else if (mode === 'ready' || mode === 'load') act.live(); else if (mode === 'over' && run?.live && run.done) liveDone(run);
+  },
+};
+function liveOver(R, t) {
+  room?.r.home(t); const rig = R.sim.car.rig.id, q = room;
+  if (mem.qualifies(R.stage.id, rig, t)) mem.post({ name: mem.lastName() || 'AAA', time: t, rig, stage: R.stage.id, when: Date.now(), ghost: pack({ g: R.sim.gates.map(g => g.t), p: R.rec }) }).then(w => { if (w === 'live') toast('Top ten time. Saved to the board.'); });
+  setTimeout(() => { if (run === R) { $('#hud').hidden = true; R.done = true; liveDone(R); } }, 3200);
+  setTimeout(() => { if (room && room === q && run === R) { room.late = true; heard.room(); } }, 30e3);
+}
+function liveDone(R) {
+  mode = 'over'; const all = [{ name: 'You', t: R.time, you: true }, ...R.field].sort((a, b) => (a.gone ? 1 : 0) - (b.gone ? 1 : 0) || a.t - b.t), at = all.findIndex(e => e.you);
+  const html = `<div class="row head"><h2>${esc(R.stage.name)}</h2><button class="alt" data-do="leave">${room ? 'Leave' : 'Back'}</button></div><h3 class="res1">${at === 0 ? 'You won' : `${['', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'][at]} place`}</h3><div class="big">${fmt(R.time)}</div>
+    <ol class="times end" style="margin-top:20px">${all.map((e, i) => `<li class="${e.you ? 'me' : ''}"><i style="background:${e.you ? '#e8e337' : e.color}"></i><span>${Number.isFinite(e.t) && !e.gone ? i + 1 : ''}</span><b>${esc(e.name)}</b><small>${e.you ? '' : esc(rigById(e.rig).name)}</small><time>${e.gone ? 'Left' : !Number.isFinite(e.t) ? (room ? 'Driving' : '--') : fmt(e.t)}</time></li>`).join('')}</ol>
+    ${room ? `<div class="next">${nextUp(true)}</div><div class="row"><button class="alt" data-do="lobby">${room.r.host ? 'Change stage or rig' : 'Change rig'}</button></div>` : ''}`;
+  if (room) refresh(html, 'done'); else show(html, 'full');
+}
+
 /* pause */
-function pause() { if (mode !== 'race' && mode !== 'count') return; run.was = mode; mode = 'pause'; letGo(); $('#touch').hidden = true; $('#radio').hidden = true; show(`<div style="margin:auto 0"><h2>Paused</h2><p class="lede">${esc(run.sim.story ? run.stage.task : 'Fastest time to the last gate.')}</p><div class="menu"><button class="go" data-do="resume" data-first>Keep driving</button><button class="alt" data-do="again">Restart</button><button class="alt" data-do="quit">Quit run</button></div></div>${settings()}`, 'full'); }
+function pause() { if (mode !== 'race' && mode !== 'count') return; run.was = mode; mode = 'pause'; letGo(); $('#touch').hidden = true; $('#radio').hidden = true; if (run.live) return show(`<div style="margin:auto 0"><h2>Still racing</h2><p class="lede">Live races don't stop for anybody.</p><div class="menu"><button class="go" data-do="resume" data-first>Keep driving</button><button class="alt" data-do="leave">Leave the race</button></div></div>${settings()}`, 'full'); show(`<div style="margin:auto 0"><h2>Paused</h2><p class="lede">${esc(run.sim.story ? run.stage.task : 'Fastest time to the last gate.')}</p><div class="menu"><button class="go" data-do="resume" data-first>Keep driving</button><button class="alt" data-do="again">Restart</button><button class="alt" data-do="quit">Quit run</button></div></div>${settings()}`, 'full'); }
 function resume() { screen.className = 'screen'; screen.innerHTML = ''; document.activeElement?.blur?.(); $('#touch').hidden = !thumbs; $('#radio').hidden = !isTalking(); mode = run.was; }
 act.resume = resume; act.quit = () => (run.sim.story ? act.story() : act.trial()); $('#bPause').addEventListener('click', () => { audio.wake(); pause(); $('#bPause').blur(); });
 
 /* the end of a run */
 function over(R) {
-  const { sim, stage } = R; mode = 'over'; R.endT = 0; letGo(); radioClear(); $('#touch').hidden = true; const won = sim.state === 'won'; audio.sfx[won ? 'win' : 'lose']();
+  const { sim, stage } = R; if (R.live && mode === 'pause') resume(); mode = 'over'; R.endT = 0; letGo(); radioClear(); $('#touch').hidden = true; const won = sim.state === 'won'; audio.sfx[won ? 'win' : 'lose']();
   if (sim.story) {
     if (won) mem.award(stage.id, sim.stars);
     setTimeout(() => { if (run !== R) return; $('#hud').hidden = true; won ? talk(stage.win, () => result(R), stage) : lost(R); mode = won ? 'intro' : 'over'; }, won ? 6200 : 1300);
   } else {
     const rig = sim.car.rig.id, t = Math.round(sim.t * 1000) / 1000; R.time = t; R.first = mem.bestOf(stage.id, rig); if (mem.beat(stage.id, rig, t)) mem.keepGhost(stage.id, rig, { t, g: sim.gates.map(g => g.t), p: R.rec });
+    if (R.live) return liveOver(R, t);
     setTimeout(() => { if (run !== R) return; $('#hud').hidden = true; pick = { stage: stage.id, rig }; trialDone(R); if (mem.qualifies(stage.id, rig, t)) askName(R); }, 3200);
   }
 }
@@ -406,16 +509,20 @@ $('#nameForm').addEventListener('submit', async e => {
 let then = performance.now();
 function advance(dt) {
   const R = run; if (!R) return; const { sim } = R;
-  if (mode === 'count') { const w = Math.ceil(R.count); R.count -= dt; const n = Math.ceil(R.count); if (R.count <= 0) { mode = 'race'; R.count = 0; count(0); } else if (n !== w) count(n); }
-  const go = R.demo || mode === 'race' || mode === 'over' || (mode === 'intro' && sim.state === 'won');
-  if (go && mode !== 'pause') {
-    R.acc += dt; const inp = R.demo ? autopilot(sim, 0.8) : mode === 'race' ? (window.outrun?.bot ? autopilot(sim, window.outrun.bot) : input()) : { steer: 0 }; let n = 0;
-    while (R.acc >= STEP && n++ < 14) {
+  // A live race carries on under the pause menu, and keeps to the clock on the wall:
+  // a slow machine, or a tab that was away, catches up instead of falling behind.
+  const doing = () => (R.live && mode === 'pause' ? R.was : mode); if (R.live && R.T0) R.now = Math.max(0, (performance.now() - R.T0) / 1000);
+  if (doing() === 'count') { const w = Math.ceil(R.count); R.count = R.live ? (R.T0 - performance.now()) / 1000 : R.count - dt; const n = Math.ceil(R.count); if (R.count <= 0) { if (mode === 'pause') R.was = 'race'; else mode = 'race'; R.count = 0; count(0); } else if (n !== w && n <= 3) count(n); }
+  const now = doing(), go = R.demo || now === 'race' || now === 'over' || (now === 'intro' && sim.state === 'won'), most = R.live ? 240 : 14;
+  if (go) {
+    if (R.live && sim.state === 'racing') R.acc = Math.max(0, R.now - sim.t); else R.acc += dt; const inp = R.demo ? autopilot(sim, 0.8) : mode === 'race' ? (window.outrun?.bot ? autopilot(sim, window.outrun.bot) : input()) : { steer: 0 }; let n = 0;
+    while (R.acc >= STEP && n++ < most) {
       snap(R); sim.step(inp); R.acc -= STEP;
       if (sim.events.length) { const ev = sim.events; sim.events = []; for (const e of ev) hear(R, e); }
-      if (mode === 'race' && !sim.story && sim.t * 10 >= R.rec.length / 4) { const c = sim.car; R.rec.push(...[c.x, c.y, c.z].map(v => Math.round(v * 100)), Math.round(c.yaw * 100)); }
+      if (now === 'race' && !sim.story && sim.t * 10 >= R.rec.length / 4) { const c = sim.car; R.rec.push(...[c.x, c.y, c.z].map(v => Math.round(v * 100)), Math.round(c.yaw * 100)); }
     }
-    if (n >= 14) R.acc = 0;
+    if (n >= 14 && !R.live) R.acc = 0;
+    if (R.live && R.rec.length / 4 > R.sent) { room?.r.sample(R.sent, R.rec.slice(R.sent * 4)); R.sent = R.rec.length / 4; }
     if (sim.state !== 'racing') R.endT += dt;
     if (sim.state === 'won' && R.endT > 1.6 && !R.demo) $('#hud').hidden = true;
     if (R.demo && (R.endT > 2 || sim.t > 200)) { const st = R.stage, op = R.opt; makeRun(st, op); run.demo = true; }
@@ -431,14 +538,14 @@ function frame(now) {
 }
 /* ⚠️ The Arcade embeds this in a frame that can sit unseen, and an oscillator
    has no end. Suspend the whole context when hidden; ducking it isn't enough. */
-document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); audio.sleep(); } else { then = performance.now(); audio.wake(); } });
-addEventListener('pagehide', audio.sleep); for (const ev of ['pointerdown', 'touchend', 'click']) addEventListener(ev, audio.wake, true);
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (run?.live) letGo(); else pause(); audio.sleep(); } else { then = performance.now(); audio.wake(); } });
+addEventListener('pagehide', () => { audio.sleep(); hangUp(); }); for (const ev of ['pointerdown', 'touchend', 'click']) addEventListener(ev, audio.wake, true);
 
 (async function boot() {
   try { gfx = new Gfx($('#c')); } catch (e) { console.error(e); show('<div class="load"><h2>This needs WebGL</h2><p class="lede">Your browser has 3D graphics turned off. Try Chrome, Edge or Safari with hardware acceleration on.</p></div>', 'full'); return; }
   fx = new Fx(); show('<div class="load"><h2>Harvest Out Run 2</h2><p class="lede">Loading the truck&hellip;</p></div>', 'full');
   await Promise.race([Promise.all([document.fonts.load('40px Bungee'), document.fonts.load('600 14px "IBM Plex Mono"')]), new Promise(r => setTimeout(r, 1800))]).catch(() => {});
-  mem.load().then(() => { redraw(); }); title(); requestAnimationFrame(frame);
+  mem.load().then(() => { redraw(); }); title(); if (invite) act.live(); requestAnimationFrame(frame);
   // For testing: ?debug, then outrun.bot = 0.95 in the console lets the bot drive.
-  if (/[?&]debug/.test(location.search)) window.outrun = { get run() { return run; }, get mode() { return mode; }, gfx, act, mem, key, STAGES, advance, draw, hud, input, autopilot, over, hear, jump: s => { respawn(run.sim.car, run.sim.track, s, 38); camReset(run); snap(run); } };
+  if (/[?&]debug/.test(location.search)) window.outrun = { get run() { return run; }, get mode() { return mode; }, get room() { return room; }, gfx, act, mem, key, STAGES, advance, draw, hud, input, autopilot, over, hear, jump: s => { respawn(run.sim.car, run.sim.track, s, 38); camReset(run); snap(run); } };
 })();

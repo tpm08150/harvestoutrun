@@ -90,5 +90,12 @@ h4{font-size:13px;font-weight:600;margin-top:16px}.panel .who{margin:12px 0 0}.r
 @media(max-height:520px){.lede{margin:10px 0 14px;font-size:14px}.go,.alt{padding:10px 18px;min-height:44px;font-size:15px}.screen{padding-top:14px;padding-bottom:14px}#radio{top:58px}#radio .pic{width:44px;height:44px}h1{font-size:52px}.keys{display:none}.menu.main{flex-direction:row;flex-wrap:wrap}.talk{margin:10px 0}.talk p{min-height:4em}.br{transform:scale(.8);transform-origin:right bottom}.thumbs .br{bottom:104px;transform:scale(.62)}}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important}.pop{animation:none}}
 
+/* racing live */
+.join{display:grid;gap:18px;max-width:460px}.join label{display:grid;gap:6px;font-size:14px}.join input{background:var(--house);border:2px solid var(--truss);color:var(--tape);font-family:Bungee;font-size:30px;padding:8px 14px;letter-spacing:.14em;text-transform:uppercase;width:100%;border-radius:0;user-select:text;-webkit-user-select:text}.join p{min-height:1.5em;font-size:14px}
+.code{font-family:Bungee;font-size:clamp(40px,6vw,60px);line-height:1.1;letter-spacing:.08em;color:var(--tape);margin-bottom:10px;user-select:text;-webkit-user-select:text}
+.times.crew{margin:18px 0 14px}.times.crew li{grid-template-columns:14px auto 1fr auto}.times.crew span{font-size:12px;color:#cdd4de}
+.panel .row+p,.next .row+p{margin:10px 0 0}.next{margin-bottom:18px;font-size:14px}.go:disabled,.alt:disabled{cursor:default;background:#39424f;color:#cdd4de;border-color:transparent}.pick button:disabled{cursor:default;color:#a3acba}.pick button.on:disabled{color:var(--tape)}
+
 /* On a narrow screen the board and its Go button land under six rigs, so Go is up top as well. */
 .go.up{display:none}@media(max-width:700px){.go.up{display:inline-block}}
+@media(max-width:820px){.lob>:last-child{order:-1}}

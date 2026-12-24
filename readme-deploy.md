@@ -45,9 +45,11 @@ takes, which is where the par times came from.
 | `js/gfx.js`, `fx.js` | The picture: bloom, quality levels, smoke, rain, tornado |
 | `js/audio.js` | Six synth tracks and every sound, no audio files |
 | `js/race.js` | Racing other people's runs: who you're put up against, and playing a run back |
+| `js/live.js` | Live races: how browsers find each other and what they say. `Room` has no network in it, so the tests run whole races |
 | `js/board.js` | Progress, best times, and fetching runs |
 | `js/main.js` | Input, camera, menus, and drawing what the sim says |
 | `netlify/functions/times.mjs` | The shared board, and the run behind each time on it |
+| `netlify/functions/race.mjs` | Where live races meet: a four-letter code and a pair of mailboxes per guest |
 | `test/serve.mjs`, `blobs.mjs` | `npm start`: the game and its function on this computer. The live board is never touched |
 
 ## Worth knowing
@@ -66,6 +68,16 @@ takes, which is where the par times came from.
   `ghost/<id>`), and a run is deleted when its time drops off. ⚠️ They only make
   sense on the road they were driven on, so moving the board on (above) is what
   keeps old runs from driving through scenery.
+- **Live races run browser to browser** (WebRTC), up to six, with whoever opened
+  the race passing the news round. The function only introduces them, so a race
+  costs next to nothing. If a network blocks direct connections, the same
+  mailboxes carry the race about a second behind; add `&relay` to the address to
+  force that when testing.
+- Everyone drives their own simulation and the order is by their own clock, so a
+  slow connection can't cost anybody a race. Rigs pass through each other. ⚠️ A
+  live race never pauses: the simulation follows the clock on the wall.
+- ⚠️ Change what the messages mean and `VERSION` in `js/live.js` goes up, or a page
+  left open from before joins and gets it wrong.
 - One browser holds one place per stage and rig. It is known by a random id it
   made up; the board only shows a hash of that, never the id.
 - The board keeps ten times per stage per rig. The first game's times are still
