@@ -1,4 +1,4 @@
-# Harvest Out Run
+# Harvest Out Run 2
 
 One season of real Harvest shows, eight runs to get each one open on time, in
 the things we actually drive. ⚠️ The page is public: only name shows the public
@@ -16,7 +16,7 @@ There is no build step. The page loads the files as they are, three.js included
 (`vendor/`, version 0.170). ⚠️ They are ES modules, so opening `index.html` by
 double-clicking it doesn't work. To run it here:
 
-    python3 -m http.server 5193
+    npm start        # http://localhost:5194, with a pretend shared board
 
 After deploying, open `/api/times?board=2`. `[]` means it works and nobody has
 set a time. A 404 means the function didn't deploy. In the game, Time trial
@@ -44,9 +44,11 @@ takes, which is where the par times came from.
 | `js/venues.js` | The show at the end of each run. The road runs on `RUNOUT` metres (`track.js`) past the last gate to reach it; that stretch is never timed |
 | `js/gfx.js`, `fx.js` | The picture: bloom, quality levels, smoke, rain, tornado |
 | `js/audio.js` | Five synth tracks and every sound, no audio files |
-| `js/board.js` | Progress, ghosts and best times |
+| `js/race.js` | Racing other people's runs: who you're put up against, and playing a run back |
+| `js/board.js` | Progress, best times, and fetching runs |
 | `js/main.js` | Input, camera, menus, and drawing what the sim says |
-| `netlify/functions/times.mjs` | The shared board |
+| `netlify/functions/times.mjs` | The shared board, and the run behind each time on it |
+| `test/serve.mjs`, `blobs.mjs` | `npm start`: the game and its function on this computer. The live board is never touched |
 
 ## Worth knowing
 
@@ -56,6 +58,13 @@ takes, which is where the par times came from.
   trial has to be the same road and traffic for everybody.
 - **Changing a road or a rig makes old times unfair.** Move the board on by
   changing `times-v2` in `times.mjs`, and `v2` in the keys in `js/board.js`.
+- **Ghosts are recordings, not live players.** A time that makes the board brings
+  its run with it (10 positions a second, about 15 KB, in its own blob
+  `ghost/<id>`), and a run is deleted when its time drops off. ⚠️ They only make
+  sense on the road they were driven on, so moving the board on (above) is what
+  keeps old runs from driving through scenery.
+- One browser holds one place per stage and rig. It is known by a random id it
+  made up; the board only shows a hash of that, never the id.
 - The board keeps ten times per stage per rig. The first game's times are still
   at `/api/times`, untouched.
 - Graphics step down by themselves when a machine can't keep up. A

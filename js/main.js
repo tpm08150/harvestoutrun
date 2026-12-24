@@ -1,4 +1,4 @@
-/* ── Harvest Out Run ──────────────────────────────────────────────────
+/* ── Harvest Out Run 2 ────────────────────────────────────────────────
    Ties it together: input, the camera, the menus, and drawing whatever the
    simulation (sim.js) says is happening. The simulation always runs in fixed
    120 Hz steps and drawing blends between the last two, so the frame rate
@@ -17,6 +17,7 @@ import { Kit, materials } from './kit.js';
 import { Fx, makeTornado } from './fx.js';
 import * as audio from './audio.js';
 import * as mem from './board.js';
+import { COLORS, MINE, MOST, autoField, names, pack, pose, standings } from './race.js';
 import { $, esc, fmt, face, radio, radioClear, isTalking, pop, steer } from './ui.js';
 
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -99,7 +100,9 @@ function makeRun(stage, opt) {
   const sim = new Sim(stage, opt), world = new World(stage, sim.track, mats, gfx.renderer, gfx.q), th = world.th;
   const me = build(sim.car.rig.id, mats), R = { sim, world, th, stage, opt, me, acc: 0, t: 0, prev: {}, cars: new Map(), things: [], fly: [], cam: { x: 0, y: 0, z: 0, yaw: sim.car.yaw, fov: 62, shake: 0 }, roll: 0, pitch: 0, rollV: 0, pitchV: 0, lift: 0, hurt: 0, blur: 0, flash: 0, bolt: 6, said: new Set(), rec: [], fire: 0, pad: null, endT: 0 };
   me.shade = under(sim.car.rig.w, sim.car.rig.l); world.scene.add(me.group, me.shade);
-  if (opt.ghost) { const g = R.ghost = build(sim.car.rig.id, mats), m = new THREE.MeshBasicMaterial({ color: '#7fd8ff', transparent: true, opacity: 0.2, depthWrite: false }); g.group.traverse(o => { if (o.isMesh) { o.material = m; o.castShadow = false; } }); g.tails.length = 0; g.data = opt.ghost; world.scene.add(g.group); }
+  // Other people's runs, see-through and in their own colour, and your own best.
+  R.ghosts = (opt.ghosts || []).map(q => { const g = build(q.rig, mats), mt = new THREE.MeshBasicMaterial({ color: q.color, transparent: true, opacity: q.me ? 0.18 : 0.3, depthWrite: false }); g.group.traverse(o => { if (o.isMesh) { o.material = mt; o.castShadow = false; } }); g.tails.length = 0; const n = tag(q); g.group.add(n); world.scene.add(g.group); return { ...q, m: g, tag: n, s: 14, i: 0, at: {}, lead: 0 }; });
+  R.field = R.ghosts.filter(g => !g.me); R.field.forEach((g, i) => { g.row = i; });            // names at their own height, for when they bunch up
   if (th.lampsOn) {
     const l = R.head = new THREE.SpotLight('#fff0cf', th.night ? 95 : 60, 95, 0.52, 0.75, 1); world.scene.add(l, l.target);
   }
@@ -198,7 +201,7 @@ function draw(R, dt) {
   }
   for (let i = R.fly.length - 1; i >= 0; i--) { const f = R.fly[i]; if (live) { f.t += dt; f.vy -= 20 * dt; f.o.position.x += f.vx * dt; f.o.position.y += f.vy * dt; f.o.position.z += f.vz * dt; f.o.rotation.x += f.sx * dt; f.o.rotation.z += f.sz * dt; if (f.o.position.y < f.gy) { f.o.position.y = f.gy; f.vy *= -0.4; f.vx *= 0.7; f.vz *= 0.7; f.sx *= 0.6; } } f.o.visible = true; if (f.t > 2.4) { f.o.visible = false; f.o.removeFromParent(); R.fly.splice(i, 1); } }
 
-  if (R.ghost) { const g = R.ghost.data.p, u = sim.t * 10, i = Math.floor(u) * 4, k = u - Math.floor(u); R.ghost.group.visible = i + 7 < g.length && sim.state === 'racing'; if (R.ghost.group.visible) { const v = j => lerp(g[i + j], g[i + 4 + j], k) / 100, h = g[i + 3] / 100; R.ghost.group.position.set(v(0), v(1), v(2)); R.ghost.group.rotation.set(0, h + wrap((g[i + 7] - g[i + 3]) / 100) * k, 0); R.ghost.group.visible = Math.hypot(v(0) - x, v(2) - z) > 3.5; } }
+  for (const g of R.ghosts) { pose(g, sim.t, g.at); const p = g.m.group, dist = Math.hypot(g.at.x - x, g.at.z - z); p.visible = sim.state === 'racing' && mode !== 'count' && dist > 3.5 && dist < 320; p.position.set(g.at.x, g.at.y, g.at.z); p.rotation.set(0, g.at.yaw, 0); const k = clamp(dist / 23, 1.1, 6); g.tag.scale.set(3.6 * k, 0.9 * k, 1); g.tag.position.y = 3.9 + k * (0.7 + (g.row || 0) * 0.62); }
 
   // Smoke, dirt, flame, rubber.
   if (live && mode !== 'intro') {
@@ -220,7 +223,7 @@ function strike(R, x, y, z, yaw) {
   R.flash = 1; const a = yaw + (Math.random() - 0.5) * 1.2, d = 230 + Math.random() * 150, X = x + Math.sin(a) * d, Z = z + Math.cos(a) * d, rx = -Math.cos(a), rz = Math.sin(a), pos = [], fork = (o, h, w, n) => { let q = o; for (let i = 0; i < n && h > -10; i++) { const o2 = q + (Math.random() - 0.5) * 22, h2 = h - 9 - Math.random() * 9; for (const [u, v, s] of [[q, h, -w], [q, h, w], [o2, h2, w], [q, h, -w], [o2, h2, w], [o2, h2, -w]]) pos.push(X + rx * (u + s), y + v, Z + rz * (u + s)); if (w > 0.5 && Math.random() < 0.2) fork(o2, h2, w * 0.45, 4); q = o2; h = h2; } };
   fork(0, 170, 0.9, 20); R.boltMesh.geometry.dispose(); R.boltMesh.geometry = new THREE.BufferGeometry(); R.boltMesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); if (mode === 'race') setTimeout(audio.sfx.thunder, 350 + d * 2);
 }
-function tag(o) { const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d'); g.font = '34px Bungee, Impact, sans-serif'; g.textAlign = 'center'; g.lineWidth = 8; g.strokeStyle = '#0a0c10'; g.fillStyle = '#ff8a94'; g.strokeText(o.name.toUpperCase(), 128, 44); g.fillText(o.name.toUpperCase(), 128, 44); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, fog: false })); s.scale.set(3.6, 0.9, 1); s.position.y = 4.6; s.renderOrder = 8; return s; }
+function tag(o) { const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d'); g.font = '34px Bungee, Impact, sans-serif'; g.textAlign = 'center'; g.lineWidth = 8; g.strokeStyle = '#0a0c10'; g.fillStyle = o.color || '#ff8a94'; g.strokeText(o.name.toUpperCase(), 128, 44); g.fillText(o.name.toUpperCase(), 128, 44); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, fog: false })); s.scale.set(3.6, 0.9, 1); s.position.y = 4.6; s.renderOrder = 8; return s; }
 
 /* ── events from the sim ──────────────────────────────────────────── */
 function hear(R, e) {
@@ -238,7 +241,7 @@ function hear(R, e) {
     case 'splash': snd?.splash(); fx.splash(c.x, c.y, c.z, c.vx, c.vz); break;
     case 'boost': snd?.boost(); break;
     case 'pickup': { const k = { case: [0.8, 3, 0.7], coffee: [3, 1.5, 0.5], tape: [0.6, 1.8, 3], clock: [3, 2.6, 0.6] }[e.kind]; fx.glitter(e.item.at.x, e.item.at.y, e.item.at.z, k); snd?.gem(e.kind); if (!loud) break; if (e.kind === 'clock') pop('+3 SECONDS', 'gate'); if (e.kind === 'tape') pop('GAFF TAPE +12%'); break; }
-    case 'gate': world.passed(e.i + 1); if (!loud) break; snd.gate(); if (e.add) pop(`CHECKPOINT +${e.add}s`, 'gate'); else pop('CHECKPOINT', 'gate'); { const o = R.opt.ghost?.g?.[e.i]; if (o != null) { const d = e.at - o; $('#split').textContent = (d > 0 ? '+' : '-') + Math.abs(d).toFixed(2); $('#split').className = d > 0 ? 'bad' : 'good'; } } break;
+    case 'gate': world.passed(e.i + 1); if (!loud) break; snd.gate(); if (e.add) pop(`CHECKPOINT +${e.add}s`, 'gate'); else pop('CHECKPOINT', 'gate'); split(R, e); break;
     case 'fell': if (loud) { pop('IN THE RIVER', 'bad'); snd.splash(); } camReset(R); snap(R); fx.lastSkid = [null, null]; break;
     case 'respawn': camReset(R); snap(R); fx.lastSkid = [null, null]; break;
     case 'drop': break;
@@ -249,19 +252,35 @@ function hear(R, e) {
 function unstick() { if (!run || run.sim.state !== 'racing') return; respawn(run.sim.car, run.sim.track, run.sim.car.s, 8); camReset(run); snap(run); fx.lastSkid = [null, null]; }
 
 /* ── HUD ──────────────────────────────────────────────────────────── */
+/** At a gate: how far off whoever is closest, or off your own best if you're alone. */
+function split(R, e) {
+  const at = (R.field.length ? R.field : R.ghosts).map(g => [e.at - g.g[e.i], g]).filter(q => Number.isFinite(q[0])).sort((a, b) => Math.abs(a[0]) - Math.abs(b[0]))[0]; if (!at) return;
+  $('#split').textContent = `${at[0] > 0 ? '+' : '-'}${Math.abs(at[0]).toFixed(2)} ${at[1].me ? 'your best' : at[1].name}`; $('#split').className = at[0] > 0 ? 'bad' : 'good';
+}
+/** Who is ahead right now, and a shout when that changes. */
+function order(R) {
+  const { sim } = R; let place = 1;
+  for (const g of R.field) {
+    const done = !pose(g, sim.t, g.at); if (done) g.s = sim.finish; else { const l = locate(sim.track, g.at.x, g.at.z, g.i); g.i = l.i; g.s = l.s; }
+    const d = g.s - sim.car.s; if (done || d > 0) place++;
+    const now = done || d > 2.5 ? 1 : d < -2.5 ? -1 : g.lead; if (now !== g.lead) { if (g.lead && sim.t > 3) pop(now < 0 ? `PASSED ${g.name}` : done ? `${g.name} IS HOME` : `${g.name} GOT BY`, now < 0 ? '' : 'bad'); g.lead = now; }
+  }
+  R.place = place;
+}
 const last = {}; const put = (id, v) => { if (last[id] !== v) { last[id] = v; $(id).textContent = v; } };
 function hudStart(R) {
   const { sim, stage } = R, timed = sim.story && stage.goal !== 'rival'; $('#hud').hidden = false; $('#touch').hidden = !thumbs; $('#game').classList.toggle('thumbs', thumbs); $('#split').textContent = ''; $('#pops').innerHTML = ''; for (const k in last) delete last[k];
-  $('#clockLab').textContent = timed ? 'Time left' : 'Time'; $('#cargoBox').hidden = !sim.story; $('#placeLab').textContent = !sim.story ? 'Your best' : sim.rivals.length ? 'Position' : stage.goal === 'collect' ? 'Cases' : 'Run time';
-  $('#track').innerHTML = '<i id="fill"></i>' + sim.gates.slice(0, -1).map(g => `<span style="left:${g.s / sim.finish * 100}%"></span>`).join('') + sim.rivals.map(q => `<em data-r="${q.id}"></em>`).join('') + '<em class="me"></em>'; put('#task', sim.story ? stage.name : `${stage.name} / ${sim.car.rig.name}`);
+  $('#clockLab').textContent = timed ? 'Time left' : 'Time'; $('#cargoBox').hidden = !sim.story; $('#placeLab').textContent = !sim.story ? (R.field.length ? 'Position' : 'Your best') : sim.rivals.length ? 'Position' : stage.goal === 'collect' ? 'Cases' : 'Run time';
+  $('#track').innerHTML = '<i id="fill"></i>' + sim.gates.slice(0, -1).map(g => `<span style="left:${g.s / sim.finish * 100}%"></span>`).join('') + sim.rivals.map(q => `<em data-r="${q.id}"></em>`).join('') + R.field.map((g, i) => `<em data-r="g${i}" style="background:${g.color}"></em>`).join('') + '<em class="me"></em>'; put('#task', sim.story ? stage.name : `${stage.name} / ${sim.car.rig.name}`);
 }
 function hud(R) {
   const { sim, stage } = R, c = sim.car, timed = sim.story && stage.goal !== 'rival', done = clamp(c.s / sim.finish, 0, 1);
   put('#clock', timed ? sim.clock.toFixed(1) : fmt(sim.t)); const low = timed && sim.clock < 6; $('#clock').classList.toggle('low', low); if (low && mode === 'race') { const w = Math.ceil(sim.clock); if (R.tick !== w) { R.tick = w; audio.sfx.tick(); } }
-  put('#place', !sim.story ? fmt(mem.bestOf(stage.id, c.rig.id)) : sim.rivals.length ? `${sim.place}/${sim.rivals.length + 1}` : stage.goal === 'collect' ? `${sim.cases}/${stage.need}` : fmt(sim.t));
+  if (!sim.story && mode === 'race') order(R);
+  put('#place', !sim.story ? R.field.length ? `${R.place || 1}/${R.field.length + 1}` : fmt(mem.bestOf(stage.id, c.rig.id)) : sim.rivals.length ? `${sim.place}/${sim.rivals.length + 1}` : stage.goal === 'collect' ? `${sim.cases}/${stage.need}` : fmt(sim.t));
   put('#mph', String(Math.round(c.speed * 2.237))); $('#arc').style.strokeDasharray = `${clamp(c.speed / (c.rig.top * 1.25), 0, 1) * 100} 200`; $('#hustle').style.transform = `scaleX(${c.meter / 100})`; $('#hud').classList.toggle('boosting', c.boosting);
   put('#cargoN', Math.ceil(sim.cargo) + '%'); $('#cargo').style.transform = `scaleX(${sim.cargo / 100})`; $('#cargoBox').classList.toggle('low', sim.cargo < (stage.keep || 0) + 20);
-  $('#fill').style.width = done * 100 + '%'; $('#track .me').style.left = done * 100 + '%'; for (const q of sim.rivals) $(`#track [data-r=${q.id}]`).style.left = clamp(q.s / sim.finish, 0, 1) * 100 + '%';
+  $('#fill').style.width = done * 100 + '%'; $('#track .me').style.left = done * 100 + '%'; for (const q of sim.rivals) $(`#track [data-r=${q.id}]`).style.left = clamp(q.s / sim.finish, 0, 1) * 100 + '%'; R.field.forEach((g, i) => { $(`#track [data-r=g${i}]`).style.left = clamp(g.s / sim.finish, 0, 1) * 100 + '%'; });
 }
 
 /* ── menus ────────────────────────────────────────────────────────── */
@@ -278,8 +297,8 @@ function idle() { mode = 'menu'; radioClear(); letGo(); $('#hud').hidden = $('#t
 function demo() { if (run?.demo) return; const open = STAGES.filter((s, i) => mem.open(i) && s.id !== 'tunnels'), s = mem.starCount() ? open[(Math.random() * open.length) | 0] : stageById('interstate'); makeRun(s, { mode: 'trial', rig: s.rig === 'boxtruck' ? 'boxtruck' : 'van' }); run.demo = true; }
 function title() {
   idle(); audio.play(audio.SCORE.menu); demo(); const n = mem.starCount(), at = STAGES.findIndex(s => !mem.cleared(s.id));
-  show(`<h1><span>Harvest</span>Out Run</h1><p class="lede">Eight shows, one season, and you're the only driver left. Get the gear there before doors, and before Vance.</p>
-    <div class="menu main"><button class="go" data-do="story" data-first>${n ? (at < 0 ? 'Story: all clear' : 'Continue the story') : 'Start the story'}</button><button class="alt" data-do="trial">Time trial</button></div>
+  show(`<h1><span>Harvest</span>Out Run 2</h1><p class="lede">Eight shows, one season, and you're the only driver left. Get the gear there before doors, and before Vance.</p>
+    <div class="menu main"><button class="go" data-do="story" data-first>${n ? (at < 0 ? 'Story: all clear' : 'Continue the story') : 'Start the story'}</button><button class="alt" data-do="trial">Time trial: race the crew</button></div>
     <p class="keys">${thumbs ? 'The throttle is automatic. Hold <b>DRIFT</b> while you steer to fill your hustle, then spend it on <b>BOOST</b>.' : '<b>← →</b> steer &nbsp; <b>↑</b> gas &nbsp; <b>↓</b> brake &nbsp; <b>Space</b> drift &nbsp; <b>Shift</b> boost<br><b>C</b> camera &nbsp; <b>R</b> back on the road &nbsp; <b>T</b> restart &nbsp; <b>P</b> pause &nbsp; <b>M</b> music &nbsp; or plug in a controller'}</p>${settings()}`);
 }
 act.title = title;
@@ -306,11 +325,11 @@ function brief(s) {
 }
 act.roll = () => { screen.className = 'screen'; screen.innerHTML = ''; document.activeElement?.blur?.(); letGo(); mode = 'count'; run.count = 3; run.t = 0; camReset(run); hudStart(run); hud(run); count(3); };
 function count(n) { const e = $('#count'); e.hidden = false; e.textContent = n || 'GO'; e.classList.remove('tick'); void e.offsetWidth; e.classList.add('tick'); audio.sfx.beep(!n); if (!n) setTimeout(() => { if (e.textContent === 'GO') e.hidden = true; }, 700); }
-function again() { const { stage, opt } = run; const o = { ...opt }; if (o.mode === 'trial') o.ghost = mem.ghost(stage.id, o.rig); loadStage(stage, o, () => act.roll()); }
+function again() { const { stage, opt } = run; const o = { ...opt }; if (o.mode === 'trial') { pick.stage = stage.id; pick.rig = o.rig; return act.goTrial(); } loadStage(stage, o, () => act.roll()); }
 act.again = again;
 
 /* time trial */
-let pick = { stage: 'yard', rig: 'van' }, thumbsUp = null;
+let pick = { stage: 'yard', rig: 'van', field: null }, thumbsUp = null;
 /** Little portraits of each rig, photographed once with the real renderer. */
 function portraits() {
   if (thumbsUp) return thumbsUp; const W = 320, H = 180, rt = new THREE.WebGLRenderTarget(W, H, { samples: 4, colorSpace: THREE.SRGBColorSpace }), sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(26, W / H, 0.1, 100); sc.add(new THREE.HemisphereLight('#dfeaff', '#5a5a60', 2.6)); const l = new THREE.DirectionalLight('#fff4dd', 4); l.position.set(-4, 7, 6); sc.add(l); sc.environment = run?.world.env.texture || null; sc.environmentIntensity = 0.7;
@@ -318,18 +337,36 @@ function portraits() {
   for (const q of RIGS) { const m = build(q.id, mats, { tint: q.id === 'blackout' ? '#23252e' : null }); sc.add(m.group); const d = 4.6 + q.l * 1.25; cam.position.set(-d * 0.62, 3.1, d * 0.78); cam.lookAt(0, q.id === 'boxtruck' || q.id === 'blackout' || q.id === 'scissor' ? 1.45 : 1.0, 0); r.setRenderTarget(rt); r.setClearColor(0, 0); r.clear(); r.render(sc, cam); r.readRenderTargetPixels(rt, 0, 0, W, H, px); r.setRenderTarget(null); const im = g.createImageData(W, H); for (let y = 0; y < H; y++) im.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); const f = v => { v /= 255; return 255 * (v < 0.0031 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055); }; for (let i = 0; i < im.data.length; i += 4) for (let k = 0; k < 3; k++) im.data[i + k] = f(im.data[i + k]); g.putImageData(im, 0, 0); out[q.id] = c.toDataURL(); sc.remove(m.group); }
   r.setClearColor(wc, was); rt.dispose(); return (thumbsUp = out);
 }
-const table = (stage, rig, mine) => { const rows = mem.top(stage, rig); if (mem.board.loading) return '<p>Loading times&hellip;</p>'; if (!rows.length) return '<p>No times yet. Set the first one.</p>'; let marked = false; return `<table>${rows.map((e, i) => { const me = mine && !marked && e.name === mine.name && Math.abs(e.time - mine.time) < 0.002; if (me) marked = true; return `<tr${me ? ' class="me"' : ''}><td>${i + 1}</td><td>${esc(e.name)}</td><td>${fmt(e.time)}</td></tr>`; }).join('')}</table>`; };
-const boardBox = mine => { const live = mem.board.live; return `<div class="panel" id="boardBox"><h3>Best times</h3><p>${esc(stageById(pick.stage).name)}, ${esc(rigById(pick.rig).name)}. ${live ? 'Shared with everyone.' : 'Saved in this browser only.'}</p>${table(pick.stage, pick.rig, mine)}</div>`; };
+/* Who you're up against: picked by hand, or whoever is just ahead of you. */
+const field = () => { const all = mem.onStage(pick.stage); return pick.field ? all.filter(r => r.ghost && pick.field.includes(r.id)) : autoField(all, pick.rig, mem.bestOf(pick.stage, pick.rig), mem.me); };
+const line = (r, n, on, other) => { const mine = !!mem.me && r.by === mem.me, k = on.findIndex(q => q.id === r.id), can = r.ghost && !mine; return `<li><button data-do="pg" data-v="${esc(r.id)}" class="${mine ? 'me' : ''}" ${can ? `aria-pressed="${k >= 0}"` : 'disabled'}><i${k >= 0 ? ` style="background:${COLORS[k % COLORS.length]}"` : can ? '' : ' class="no"'}></i><span>${n}</span><b>${esc(r.name)}${mine ? ' (you)' : ''}</b><small>${other ? esc(rigById(r.rig).name) : ''}</small><time>${fmt(r.time)}</time></button></li>`; };
+function boardBox() {
+  const { live, loading } = mem.board, on = field(), rows = mem.top(pick.stage, pick.rig), others = mem.onStage(pick.stage).filter(r => r.rig !== pick.rig && r.ghost && r.by !== mem.me).slice(0, 6);
+  return `<div class="panel" id="boardBox"><h3>Best times</h3><p>${esc(stageById(pick.stage).name)}, ${esc(rigById(pick.rig).name)}. ${loading ? '' : live ? 'Shared with everyone.' : 'Saved in this browser only.'}</p>${loading ? '<p>Loading times&hellip;</p>' : `${rows.length ? `<ol class="times">${rows.map((r, i) => line(r, i + 1, on)).join('')}</ol>` : '<p>No times yet. Set the first one.</p>'}
+    ${others.length ? `<h4>Same road, other rigs</h4><ol class="times">${others.map(r => line(r, '', on, true)).join('')}</ol>` : ''}${live ? `<p class="who">${on.length ? `Racing ${esc(names(on.map(r => r.name)))}. Pick a name to add or drop their ghost.` : rows.some(r => r.ghost && r.by !== mem.me) || others.length ? 'Racing nobody. Pick a name to race their ghost.' : 'Nobody to race here yet. Set a time and everyone else can race you.'}</p>` : ''}`}</div>`;
+}
+/** Redraw the board without losing the keyboard's place in it. */
+const redraw = () => { const b = $('#boardBox'); if (!b) return; const v = b.contains(document.activeElement) ? document.activeElement.dataset.v : null; b.outerHTML = boardBox(); if (v) [...$('#boardBox').querySelectorAll('[data-v]')].find(q => q.dataset.v === v)?.focus({ preventScroll: true }); };
+act.pg = id => { const now = field().map(r => r.id); if (!now.includes(id) && now.length >= MOST) return toast(`${MOST} ghosts is the most at once`); pick.field = now.includes(id) ? now.filter(q => q !== id) : [...now, id]; redraw(); };
 act.trial = () => {
-  idle(); demo(); const pic = portraits(), T = Math.max(...RIGS.map(r => r.top)), A = Math.max(...RIGS.map(r => r.acc)), G = Math.max(...RIGS.map(r => r.lat)); if (!mem.rigOpen(rigById(pick.rig))) pick.rig = 'van';
+  idle(); demo(); if (Date.now() - mem.board.at > 45e3) mem.load().then(redraw); const pic = portraits(), T = Math.max(...RIGS.map(r => r.top)), A = Math.max(...RIGS.map(r => r.acc)), G = Math.max(...RIGS.map(r => r.lat)); if (!mem.rigOpen(rigById(pick.rig))) pick.rig = 'van';
   const at = document.activeElement?.dataset?.v, best = mem.bestOf(pick.stage, pick.rig);
   show(`<div class="row head"><h2>Time trial</h2><div class="row"><button class="go up" data-do="goTrial">Go</button><button class="alt" data-do="title">Back</button></div></div><div class="two"><div><div class="pick">${STAGES.map(s => `<button data-do="ps" data-v="${s.id}" class="${s.id === pick.stage ? 'on' : ''}" aria-pressed="${s.id === pick.stage}">${esc(s.name)}</button>`).join('')}</div>
     <div class="rigs">${RIGS.map(r => { const o = mem.rigOpen(r); return `<button class="rig${r.id === pick.rig ? ' on' : ''}" data-do="pr" data-v="${r.id}" ${o ? '' : 'disabled'} aria-pressed="${r.id === pick.rig}"><img src="${pic[r.id]}" alt=""><h3>${o ? esc(r.name) : 'Locked'}</h3><small>${esc(o ? r.tag : mem.rigHow(r))}</small>${[['Top', r.top / T], ['Pull', r.acc / A], ['Grip', (r.lat / G - 0.6) / 0.4]].map(([n, v]) => `<div class="st">${n}<i style="--v:${Math.round(clamp(v, 0.08, 1) * 100)}%"></i></div>`).join('')}</button>`; }).join('')}</div></div>
     <div>${boardBox()}<div class="row" style="margin-top:14px"><button class="go" data-do="goTrial" data-first>Go</button><span>${best ? 'Your best: ' + fmt(best) : 'No time here yet'}</span></div></div></div>`, 'full');
   if (at) [...screen.querySelectorAll('[data-v]')].find(b => b.dataset.v === at)?.focus({ preventScroll: true });
 };
-act.ps = v => { pick.stage = v; act.trial(); }; act.pr = v => { pick.rig = v; act.trial(); };
-act.goTrial = () => loadStage(stageById(pick.stage), { mode: 'trial', rig: pick.rig, ghost: mem.ghost(pick.stage, pick.rig) }, () => { audio.play(audio.SCORE[pick.stage]); act.roll(); });
+act.ps = v => { pick.stage = v; pick.field = null; act.trial(); }; act.pr = v => { pick.rig = v; pick.field = null; act.trial(); };
+let going = false;
+act.goTrial = async () => {
+  if (going) return; going = true; const { stage, rig } = pick, rows = field(), own = mem.ghost(stage, rig);
+  if (rows.length) show(`<div class="load"><h2>${esc(stageById(stage).name)}</h2><p class="lede">Waking up ${esc(names(rows.map(r => r.name)))}&hellip;</p></div>`, 'full');
+  const got = await Promise.all(rows.map(mem.fetchGhost)); going = false;
+  const ghosts = rows.map((r, i) => got[i] && { ...got[i], name: r.name, rig: r.rig, t: r.time, color: COLORS[i % COLORS.length] }).filter(Boolean), lost = rows.filter((r, i) => !got[i]);
+  if (own?.p?.length > 7) ghosts.push({ ...own, rig, name: 'Your best', color: MINE, me: true });
+  if (lost.length) toast(`Couldn't load the run from ${names(lost.map(r => r.name))}`);
+  loadStage(stageById(stage), { mode: 'trial', rig, ghosts }, () => { audio.play(audio.SCORE[stage]); act.roll(); });
+};
 
 /* pause */
 function pause() { if (mode !== 'race' && mode !== 'count') return; run.was = mode; mode = 'pause'; letGo(); $('#touch').hidden = true; $('#radio').hidden = true; show(`<div style="margin:auto 0"><h2>Paused</h2><p class="lede">${esc(run.sim.story ? run.stage.task : 'Fastest time to the last gate.')}</p><div class="menu"><button class="go" data-do="resume" data-first>Keep driving</button><button class="alt" data-do="again">Restart</button><button class="alt" data-do="quit">Quit run</button></div></div>${settings()}`, 'full'); }
@@ -353,12 +390,16 @@ function result(R) {
   const n = mem.starCount(), cart = n >= 10 && n - sim.stars.filter(Boolean).length < 10;
   show(`<div style="margin:auto 0"><h2>${end ? 'The show goes on' : esc(stage.show[0]) + ': made it'}</h2>${end ? '<p class="lede">Eight shows, one season, and the lights came up on time at every one. Vance left his keys in the truck, so The Blackout is yours in time trial.</p>' : ''}<ul class="res">${li(1, 'Finished the run', 0)}${li(sim.stars[1], `Cargo intact: ${Math.ceil(sim.cargo)}%${sim.stars[1] ? '' : ' (80% for the star)'}`, 1)}${li(sim.stars[2], `Time: ${fmt(sim.t)}${sim.stars[2] ? '' : ` (${fmt(stage.par)} for the star)`}`, 2)}</ul>${cart ? '<div class="job"><b>Golf Cart unlocked in time trial.</b></div>' : ''}<div class="row">${nx ? `<button class="go" data-do="brief" data-v="${nx.id}" data-first>Next: ${esc(nx.name)}</button>` : '<button class="go" data-do="trial" data-first>Take The Blackout out</button>'}<button class="alt" data-do="again">Run it again</button><button class="alt" data-do="story">Map</button></div></div>`);
 }
-function trialDone(R, mine) { mode = 'over'; const d = R.first != null ? R.time - R.first : null; show(`<div class="row head"><h2>${esc(R.stage.name)}</h2><span>${esc(R.sim.car.rig.name)}</span></div><div class="two"><div><div class="big">${fmt(R.time)}</div><p class="lede">${d == null ? 'Your first time here. Now beat it.' : d < 0 ? `Personal best, by ${Math.abs(d).toFixed(2)} seconds.` : `${d.toFixed(2)} seconds off your best.`}</p><div class="row"><button class="go" data-do="again" data-first>Race your ghost</button><button class="alt" data-do="trial">Change rig or stage</button></div></div>${boardBox(mine)}</div>`, 'full'); }
+function trialDone(R) {
+  mode = 'over'; const d = R.first != null ? R.time - R.first : null, beat = R.field.filter(g => R.time < g.t).map(g => g.name), won = R.field.length && beat.length === R.field.length;
+  const s = standings(R.time, R.field), order = R.field.length ? `<ol class="times end">${s.map((e, i) => `<li class="${e.you ? 'me' : ''}"><i style="background:${e.you ? '#e8e337' : e.color}"></i><span>${i + 1}</span><b>${esc(e.name)}</b><small>${e.rig && e.rig !== R.sim.car.rig.id ? esc(rigById(e.rig).name) : ''}</small><time>${e.you ? fmt(e.time) : (e.time > R.time ? '+' : '-') + Math.abs(e.time - R.time).toFixed(2)}</time></li>`).join('')}</ol>` : '';
+  show(`<div class="row head"><h2>${esc(R.stage.name)}</h2><span>${esc(R.sim.car.rig.name)}</span></div><div class="two"><div>${R.field.length ? `<h3 class="res1">${won ? 'First place' : beat.length ? `You beat ${esc(names(beat))}` : 'Last one in'}</h3>` : ''}<div class="big">${fmt(R.time)}</div><p class="lede">${d == null ? 'Your first time here. Now beat it.' : d < 0 ? `Personal best, by ${Math.abs(d).toFixed(2)} seconds.` : `${d.toFixed(2)} seconds off your best.`}</p>${order}<div class="row"><button class="go" data-do="again" data-first>Race again</button><button class="alt" data-do="trial">Change rig or stage</button></div></div>${boardBox()}</div>`, 'full');
+}
 let asking = null;
 function askName(R) { asking = R; $('#nameIn').value = mem.lastName(); $('#nameOver').hidden = false; setTimeout(() => { try { $('#nameIn').focus(); $('#nameIn').select(); } catch { /* fine */ } }, 60); }
 $('#nameForm').addEventListener('submit', async e => {
   e.preventDefault(); const R = asking; if (!R) return; asking = null; const name = ($('#nameIn').value.replace(/[^A-Za-z0-9]/g, '') || 'AAA').toUpperCase().slice(0, 3); mem.keepName(name); $('#nameOver').hidden = true;
-  const where = await mem.post({ name, time: R.time, rig: R.sim.car.rig.id, stage: R.stage.id, when: Date.now() }); if (run === R && mode === 'over') { trialDone(R, { name, time: R.time }); if (where === 'local' && mem.board.live) toast("Couldn't reach the shared board. Saved in this browser."); }
+  const where = await mem.post({ name, time: R.time, rig: R.sim.car.rig.id, stage: R.stage.id, when: Date.now(), ghost: pack({ g: R.sim.gates.map(g => g.t), p: R.rec }) }); if (run === R && mode === 'over') { trialDone(R); if (where === 'local' && mem.board.live) toast("Couldn't reach the shared board. Saved in this browser."); }
 });
 
 /* ── the loop ─────────────────────────────────────────────────────── */
@@ -395,9 +436,9 @@ addEventListener('pagehide', audio.sleep); for (const ev of ['pointerdown', 'tou
 
 (async function boot() {
   try { gfx = new Gfx($('#c')); } catch (e) { console.error(e); show('<div class="load"><h2>This needs WebGL</h2><p class="lede">Your browser has 3D graphics turned off. Try Chrome, Edge or Safari with hardware acceleration on.</p></div>', 'full'); return; }
-  fx = new Fx(); show('<div class="load"><h2>Harvest Out Run</h2><p class="lede">Loading the truck&hellip;</p></div>', 'full');
+  fx = new Fx(); show('<div class="load"><h2>Harvest Out Run 2</h2><p class="lede">Loading the truck&hellip;</p></div>', 'full');
   await Promise.race([Promise.all([document.fonts.load('40px Bungee'), document.fonts.load('600 14px "IBM Plex Mono"')]), new Promise(r => setTimeout(r, 1800))]).catch(() => {});
-  mem.load().then(() => { const b = $('#boardBox'); if (b) b.outerHTML = boardBox(); }); title(); requestAnimationFrame(frame);
+  mem.load().then(() => { redraw(); }); title(); requestAnimationFrame(frame);
   // For testing: ?debug, then outrun.bot = 0.95 in the console lets the bot drive.
   if (/[?&]debug/.test(location.search)) window.outrun = { get run() { return run; }, get mode() { return mode; }, gfx, act, mem, key, STAGES, advance, draw, hud, input, autopilot, over, hear, jump: s => { respawn(run.sim.car, run.sim.track, s, 38); camReset(run); snap(run); } };
 })();
