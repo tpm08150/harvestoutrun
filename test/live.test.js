@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { store, state } from './blobs.mjs';
 const { default: race } = await import('../netlify/functions/race.mjs');
-import { Mail, Room, initials } from '../js/live.js';
+import { Mail, Room, initials, knock, openDoor } from '../js/live.js';
 import { extend, pose, poseLive } from '../js/race.js';
 import { Sim, autopilot } from '../js/sim.js';
 import { stageById } from '../js/stages.js';
@@ -84,4 +84,13 @@ test('a rival heard about late is drawn close to where they really are, and neve
   for (let f = 0; f < 28 * 60; f++) { const t = f / 60, n = Math.max(0, Math.floor((t - 0.12 - (f % 37 > 30 ? 0.15 : 0)) * 10)); if (n > had) { extend(g, had, full.slice(had * 4, n * 4)); had = n; }
     poseLive(g, t, a); pose({ p: full, t: 99 }, t, b); worst = Math.max(worst, Math.hypot(a.x - b.x, a.z - b.z)); if (px) jump = Math.max(jump, Math.hypot(a.x - px.x, a.z - px.z) - Math.hypot(b.x - px.bx, b.z - px.bz)); px = { x: a.x, z: a.z, bx: b.x, bz: b.z }; }
   assert.ok(worst < 4, 'off by ' + worst.toFixed(2)); assert.ok(jump < 0.6, 'jumped ' + jump.toFixed(2));
+});
+test('on the fallback, one stuck request holds nobody up', async () => {
+  const was = globalThis.fetch, wait = ms => new Promise(r => setTimeout(r, ms)); let stick = null, stuck = 0;
+  globalThis.fetch = async (u, o) => { if (stick === JSON.parse(o.body).op) { stick = null; stuck++; await wait(4000); } return race(new Request('http://x' + u, { method: 'POST', body: o.body })); };
+  let host = null; const heard = [], back = [], door = await openDoor(l => { host = l; l.hear = m => heard.push([m, performance.now()]); }, () => {}), guest = await knock(door.code, { relay: true }); guest.hear = m => back.push([m, performance.now()]);
+  for (let i = 0; i < 40 && !host; i++) await wait(100); assert.ok(host, 'got in');
+  const sent = []; for (let n = 0; n < 50; n++) { if (n === 10) stick = 'box'; if (n === 25) stick = 'doors'; sent.push(performance.now()); guest.send(n); host.send(n); await wait(100); } await wait(1500); globalThis.fetch = async () => new Response('{"error":"over"}', { status: 404 }); guest.close(); door.close();
+  await wait(700); globalThis.fetch = was; assert.equal(stuck, 2);
+  for (const [who, got] of [['host', heard], ['guest', back]]) { assert.deepEqual(got.map(e => e[0]), sent.map((_, i) => i), who + ': all of it, once, in order'); const late = Math.max(...got.map(([n, t]) => t - sent[n])); assert.ok(late < 2300, `${who} heard something ${late.toFixed(0)} ms late`); }
 });

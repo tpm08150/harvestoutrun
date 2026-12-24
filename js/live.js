@@ -57,6 +57,11 @@ async function call(body) {
 const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] };
 const gathered = pc => Promise.race([wait(2000), new Promise(r => { const f = () => pc.iceGatheringState === 'complete' && r(); pc.addEventListener('icegatheringstatechange', f); f(); })]);
 
+/* ⚠️ On the fallback a race waits on these requests, so never on just one of them:
+   past PATIENCE the next goes out anyway. Everything unacknowledged is in every
+   one, and an answer older than one already read is thrown away. */
+const PATIENCE = 700, PACE = 250;
+
 /** Host a room. `welcome(link)` is called for everyone who gets in. */
 export async function openDoor(welcome, closed) {
   const key = random(), { code } = await call({ op: 'open', key }), at = new Map(); let shut = false, busy = now(), wake = null;
@@ -67,11 +72,11 @@ export async function openDoor(welcome, closed) {
     await pc.setRemoteDescription({ type: 'offer', sdp }); await pc.setLocalDescription(await pc.createAnswer()); await gathered(pc); p.down = { answer: pc.localDescription.sdp }; wake?.();
   }
   (async () => {
-    while (!shut) {
+    let asked = 0, read = 0; while (!shut) {
       const downs = {}, relays = [...at.values()].some(p => p.mail && !p.mail.dead);
-      for (const [slot, p] of at) if (p.mail) downs[slot] = p.mail.box(); else if (p.down) { downs[slot] = p.down; p.down = null; }
-      try {
-        const { ups } = await call({ op: 'doors', code, key, downs });
+      for (const [slot, p] of at) if (p.mail) downs[slot] = p.mail.box(); else if (p.down && !p.link) downs[slot] = p.down;
+      const n = ++asked, ask = (async () => { try {
+        const { ups } = await call({ op: 'doors', code, key, downs }); if (n < read || shut) return; read = n;
         for (const n in ups) {
           const slot = +n, u = ups[n]; let p = at.get(slot);
           if (!u) { if (p?.mail) p.mail.end(); continue; }
@@ -81,9 +86,10 @@ export async function openDoor(welcome, closed) {
           if (u.mail && !p.mail) { p.pc?.close(); p.mail = new Mail(); admit(slot, p, p.mail); }
           if (u.mail && at.get(slot) === p) p.mail.take(u.mail);
         }
-      } catch (e) { if (e.status === 404 || e.status === 403) { shut = true; closed('gone'); break; } }
+      } catch (e) { if (!shut && (e.status === 404 || e.status === 403)) { shut = true; closed('gone'); } } })();
+      await (relays ? Promise.race([ask, wait(PATIENCE)]) : ask); if (shut) break;
       if (at.size) busy = now(); else if (now() - busy > IDLE) { api.close(); closed('idle'); break; }
-      await new Promise(r => { wake = r; setTimeout(r, relays ? 450 : at.size >= 5 ? 5000 : 1300); });
+      await new Promise(r => { wake = r; setTimeout(r, relays ? PACE : at.size >= 5 ? 5000 : 1300); });
     }
   })();
   const api = { code, close() { if (shut) return; shut = true; const last = {}; for (const [slot, p] of at) if (p.mail) last[slot] = p.mail.box(); (Object.keys(last).length ? call({ op: 'doors', code, key, downs: last }).then(() => wait(2500)) : wait(500)).then(() => call({ op: 'close', code, key })).catch(() => {}); } };
@@ -106,12 +112,12 @@ export async function knock(code, { relay = false } = {}) {
     if (open) return new Direct(pc, ch);
     pc.close(); if (!told) throw new Error('the host isn\'t answering');
   }
-  const m = new Mail(); let bad = 0;
+  const m = new Mail(); let bad = 0, asked = 0, read = 0, gone = false;
   (async () => {
     for (let last = false; !last;) {
-      last = m.dead;                                              // once more after closing, to say goodbye
-      try { const r = await swap({ id, mail: m.box() }); bad = 0; if (!last) m.take(r.box); } catch (e) { if (e.status === 404 || ++bad > 8) return m.end(); }
-      await wait(450);
+      last = m.dead; const n = ++asked;                           // once more after closing, to say goodbye
+      const ask = swap({ id, mail: m.box() }).then(r => { bad = 0; if (n > read && !m.dead) { read = n; m.take(r.box); } }, e => { if (e.status === 404 || ++bad > 12) m.end(), gone = true; });
+      await Promise.race([ask, wait(PATIENCE)]); if (gone) return; await wait(PACE);
     }
   })();
   return m;
